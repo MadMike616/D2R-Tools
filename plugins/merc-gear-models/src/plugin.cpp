@@ -61,7 +61,7 @@ namespace {
 #include "merc_build.h"
 
 constexpr const char* PluginId      = "merc-gear-models";
-constexpr const char* PluginVersion = "1.0.0";
+constexpr const char* PluginVersion = "1.0.1";
 
 const D2RL::PluginInfo Info {
 	.infoSize    = D2RL::PluginInfoSize,

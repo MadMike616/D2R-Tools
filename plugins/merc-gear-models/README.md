@@ -1,4 +1,4 @@
-# Merc Gear Models (1.0.0)
+# Merc Gear Models (1.0.1)
 
 D2RLoader plugin: your mercenary wears what you give it. Its helm and weapon
 are drawn with the real HD models your character uses (base items, uniques and

@@ -13,7 +13,7 @@ command -v $cxx >/dev/null || { echo "needs $cxx (apt install g++-mingw-w64-x86-
 out=$here/build
 mkdir -p "$out"
 x86_64-w64-mingw32-windres -I"$sdk/include" -I"$here" "$here/src/plugin.rc" -O coff -o "$out/plugin.res"
-$cxx -std=c++20 -Os -Wall -shared -static -s \
+$cxx -std=c++20 -Os -Wall -shared -static -s -Wl,--dynamicbase,--nxcompat,--high-entropy-va \
   -I"$sdk/include" "$here/src/plugin.cpp" "$out/plugin.res" -lversion \
   -o "$out/d2rl-merc-gear-models.dll"
 cp "$out/d2rl-merc-gear-models.dll" "$here/"

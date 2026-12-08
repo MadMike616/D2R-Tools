@@ -1,3 +1,17 @@
+# D2R Tools — Grail On fork
+
+This fork is maintained by **MadMike**, with permission reported from the original
+creator. **Wild Healer** remains Grail On's plugin author. Changes are limited
+to [plugins/grail-on](plugins/grail-on), its Loader 1.4.1 / SDK 0.5.0 / ABI 5
+repairs and the optional live service for
+[Runeword Tooltip](https://github.com/MadMike616/d2rl-runeword-tooltip).
+See its [README](plugins/grail-on/README.md), [complete changes](plugins/grail-on/CHANGES.md)
+and [Grail On releases](https://github.com/MadMike616/D2R-Tools/releases).
+Other plugins in this collection retain upstream source and their own build
+requirements. The original upstream README and rights notice follow.
+
+---
+
 # D2R Tools
 
 Tools for Diablo II: Resurrected (Reign of the Warlock): a Holy Grail tracker page, D2RLoader plugins, D2RMM mods and a D2RLoader memory patch. Each one has its own README with the full details and settings.

@@ -13,6 +13,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Grail On! D2RLoader plugin"
       VALUE "FileVersion", "1.0.0"
+      VALUE "Author", "Wild Healer"
+      VALUE "CompanyName", "Wild Healer"
       VALUE "InternalName", "grail-on"
       VALUE "OriginalFilename", "d2rl-grail-on.dll"
       VALUE "ProductName", "Grail On!"
@@ -28,3 +30,6 @@ END
 
 // Icon attribution (CC BY 3.0), kept inside the DLL so the package is the DLL alone.
 103 RCDATA "art/ICONS-CREDITS.txt"
+
+
+D2RL_PLUGIN_CONFIG_RESOURCE_ID RCDATA "../config/grail-on.toml"

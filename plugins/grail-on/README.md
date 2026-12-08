@@ -1,4 +1,63 @@
-# Grail On!
+# Grail On! — MadMike fork
+
+Original creator and plugin author: **Wild Healer**. Fork maintainer: **MadMike**.
+Fork version **1.0.0**, based on upstream Grail On 1.2.3 with the retained local
+preview/shutdown fixes, Loader 1.4.1 repairs and optional runeword status service.
+The original creator has granted permission for this fork, as reported by its
+maintainer. Original upstream rights and artwork credits remain in effect;
+MIT applies only to MadMike's original additions and modifications.
+
+## Fork changes and requirements
+
+- Targets **D2RLoader 1.4.1**, **SDK 0.5.0 / Plugin ABI 5** on Windows x64.
+- Fixes stored preview action checks that could allocate a temporary inventory
+  grid conflicting with the custom page, and avoids a joinable-thread destructor
+  during process exit.
+- Requalifies loader exports, thunk targets and inventory vtable witnesses;
+  restores saved items through a scoped loader-managed game hook, without
+  modifying D2RCore memory. Failed decoder interception preserves the record.
+- Reads format-5/6 saved-item fingerprints, picture variants and runewords through
+  a logical view; the existing Grail file format and saved bytes are retained.
+- Publishes `grail-on/runeword-candidates-v1` for the separate
+  [Runeword Tooltip](https://github.com/MadMike616/d2rl-runeword-tooltip) plugin.
+  This read-only service supplies matching recipes, ordered localized runes and
+  whether the active player's completed runeword is physically stored. The
+  tooltip uses green/red names with this service, and gold names with its
+  standalone TXT fallback. Install both DLLs for live collection colors.
+
+See [CHANGES.md](CHANGES.md) for all changes and [HOOK_INVENTORY.md](HOOK_INVENTORY.md)
+for the partial native-hook audit and known overlaps. The compatibility checks
+are tied to the audited native layouts; unsupported layouts leave the relevant
+feature disabled. No additional explicit game-version gate is introduced.
+
+## Build this fork
+
+Use MSVC x64 and C++20 with PluginSDK 0.5.0, pinned revision
+`8d6bf3633554800f0f870d9ae84fc1935ce223a3` from
+[D2RLoader/PluginSDK](https://github.com/D2RLoader/PluginSDK).
+Run `tools/build.ps1` with `-BuildDirectory`, `-SdkDirectory` and `-VsDevCmd`.
+Build output must be outside this source folder. The script builds Release,
+checks version/author metadata and runs the restoration, synthetic saved-bit
+and read-only service tests. Optional `-CompiledTablesDirectory` accepts the
+plugin's four table dumps for additional catalog-matcher checks. No table
+extraction is performed by the script.
+
+The included saved-bit fixtures are synthetic streams, not character saves or
+real stored items. Private saved-record fixtures and game table dumps are not
+shipped. The previous MinGW build entry point is retained only as an explanatory
+stub; use the tested PowerShell/MSVC build for this fork.
+
+## Verification
+
+The preview and shutdown fixes have prior user-run evidence. Restoration,
+format-5/6 parsing and service behavior have automated regression coverage.
+The latest fork build still needs a fresh game round-trip check: launch through
+D2RLoader, open Grail, hover/scroll stored previews, deposit and withdraw an item,
+leave/rejoin, confirm the returned item, and exit normally. With Runeword Tooltip,
+check green/red names on an empty socketed base and changes after withdrawal.
+Do not treat automated checks as verification of every mod or hook combination.
+
+## Upstream features and usage
 
 D2RLoader plugin that puts your holy grail inside the game: every unique, set item and runeword has its own tile on a grail page you open from the inventory, and the items you find go straight into it.
 
@@ -20,7 +79,7 @@ D2RLoader plugin that puts your holy grail inside the game: every unique, set it
 
 The grail needs only 3x5 cells of the custom page, a place items pass through on their way in or out: the grail file keeps every stored item and each tile shows its copy as a picture. Removing the plugin leaves no grail items on the page, so your characters load without it.
 
-Hooks the game's tooltip, comparison and loot drawing code; it checks that code when it loads and switches those parts off on other builds. Tested on Steam 3.3.94995 (3.3.93787 has the same code). Requires D2RLoader 1.3.1 or later.
+This fork checks the relevant native layouts before enabling its hooks. Use the Loader 1.4.1 / ABI 5 requirements above; upstream game-build testing is not a new verification claim for this fork.
 
 ## Player Page Host
 
@@ -30,7 +89,7 @@ In a TCP/IP game you joined, only the hosting game can change items: Grail On! a
 
 ## Install
 
-Download it from the [D2RLoader Hub](https://d2rloader.net/hub/plugins/grail-on). Load `grail-on.zip` (the DLL alone) in D2RMM, or copy `d2rl-grail-on.dll` to `<game>/d2rloader/plugins/`. Remove the DLL to uninstall.
+Use this fork's [Grail On releases](https://github.com/MadMike616/D2R-Tools/releases). Copy `d2rl-grail-on.dll` to the active mod's `d2rloader/plugins/` folder, or `<game>/d2rloader/plugins/` for a global installation. Install one active copy, replacing the older Grail On DLL. Remove the DLL to uninstall. Keep backups of your Grail files when testing an update. Loader-owned `config/grail-on.toml` contains I Hate TOMLs metadata; Grail's own settings and storage retain the locations listed below. Default TOMLs are embedded and need not be copied from source.
 
 ## Files
 
@@ -86,3 +145,11 @@ All of them are on the grail's settings page (the gear icon), on five pages (Gen
 ## Credits
 
 Icons by Lorc, Delapouite and contributors, [game-icons.net](https://game-icons.net), CC BY 3.0 (credits embedded in the DLL).
+
+## Fork notices
+
+Wild Healer retains authorship of Grail On. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+and [LICENSE](LICENSE) for the scope of MadMike's MIT-licensed additions; the
+original upstream source is not relicensed by that file.
+
+If you redistribute this plugin or a modified version, credit to **MadMike** in your README or release description is appreciated. This credit is optional under the MIT License and is not an additional license condition. MIT's copyright and license notice requirements still apply.

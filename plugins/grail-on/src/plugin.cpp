@@ -1,3 +1,7 @@
+#include "saved_item_bits.hpp"
+#include "loader141_contract.hpp"
+#include "store_create_bridge.hpp"
+#include "grail_runeword_service.h"
 // Grail On!: the holy grail as a tile view. It draws rows of labelled tiles
 // around a custom player page and puts items dropped on the page straight into
 // their own tile. The grail file holds every stored item; only the tiles on
@@ -71,7 +75,11 @@
 #include "page_host_api.h"
 #include "i_hate_tomls_client.h"
 #include <windows.h>
+#include "shutdown_safe_worker.h"
 #include <shlobj.h>
+#ifdef small
+#undef small
+#endif
 #ifdef _WIN32
 #endif
 
@@ -102,21 +110,13 @@
 
 // The stash frame's PNGs, compiled into the DLL's read-only data (not
 // resources: see png_inflate.h).
-asm(".section .rdata,\"dr\"\n"
-    ".balign 16\n"
-    "grailon_panel_png: .incbin \"art/stash_tall.png\"\n"
-    "grailon_panel_png_end:\n"
-    ".balign 16\n"
-    "grailon_panel_lowend_png: .incbin \"art/stash_tall.lowend.png\"\n"
-    "grailon_panel_lowend_png_end:\n"
-    ".globl grailon_panel_png, grailon_panel_png_end, grailon_panel_lowend_png, grailon_panel_lowend_png_end\n"
-    ".text\n");
-extern "C" const unsigned char grailon_panel_png[], grailon_panel_png_end[], grailon_panel_lowend_png[], grailon_panel_lowend_png_end[];
+#include <intrin.h>
+#include "embedded_panels.inc"
 
 namespace {
 
 constexpr const char* PluginId      = "grail-on";
-constexpr const char* PluginVersion = "1.2.3";
+constexpr const char* PluginVersion = "1.0.0";
 
 const D2RL::PluginInfo Info {
 	.infoSize    = D2RL::PluginInfoSize,
@@ -124,7 +124,7 @@ const D2RL::PluginInfo Info {
 	.id          = PluginId,
 	.name        = "Grail On!",
 	.version     = PluginVersion,
-	.author      = "wild-healer",
+	.author      = "Wild Healer",
 	.description = "Holy grail storage and tracker: every unique, set item and runeword in its own tile on a custom page.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks, // the tooltip hooks
 };
@@ -3676,7 +3676,7 @@ std::uint64_t* HookGridCellAtPointInner(void* widget, std::uint64_t* out, std::u
 // ---- no "cannot wear" on the grail's items ----
 // The grid's draw (vt3) marks the grail grid's drawing; meanwhile the item
 // requirement check says every item can be used: the game's (thunk slot
-// Base+0x3E2A808, called from Base+0x2C3774, D2RCore's
+// Base+0x3E2AF20, called from Base+0x2C3774, D2RCore's
 // CheckInventoryItemRequirementsForDisplay); and Item Quality Backgrounds'
 // cannot-equip check (1.2.42: module+0xECD0, called once from +0xAD04, al 0 =
 // no mark) answers "can equip" (its call goes through a stub near the module).
@@ -3734,14 +3734,11 @@ bool SwapAt(std::uint64_t* slot, std::uint64_t from, std::uint64_t to) {
 
 void InstallRequirementHooks() {
 	const auto base  = static_cast<std::uintptr_t>(Context->exeBase);
-	const auto* thunk = reinterpret_cast<const std::uint8_t*>(base + 0x3E2B298);
-	std::int32_t rel  = 0;
-	std::memcpy(&rel, thunk + 2, 4);
-	if (thunk[0] == 0xFF && thunk[1] == 0x25 && rel == -0xA96) {
-		auto*      slot    = reinterpret_cast<std::uint64_t*>(base + 0x3E2A808);
-		const auto current = *slot;
-		if (current && SwapAt(slot, current, reinterpret_cast<std::uint64_t>(&HookGameRequirement))) GameRequirement = reinterpret_cast<RequirementFn>(current);
-	}
+    if (Loader141Contract::RequirementMatches(Context)) {
+        auto* slot=reinterpret_cast<std::uint64_t*>(base+Loader141Contract::RequirementSlot);
+        const auto current=*slot;
+        if(SwapAt(slot,current,reinterpret_cast<std::uint64_t>(&HookGameRequirement)))GameRequirement=reinterpret_cast<RequirementFn>(current);
+    }
 	if (!GameRequirement) Problem(false, "grailon: the game's cannot-wear colour stays on grail items (requirement check not where expected)");
 	if (HMODULE iqb = GetModuleHandleW(L"d2rl-item-quality-backgrounds.dll")) {
 		auto*                  module = reinterpret_cast<std::uint8_t*>(iqb);
@@ -3766,7 +3763,7 @@ void InstallRequirementHooks() {
 }
 
 void UninstallRequirementHooks() {
-	if (GameRequirement) (void)SwapAt(reinterpret_cast<std::uint64_t*>(static_cast<std::uintptr_t>(Context->exeBase) + 0x3E2A808), reinterpret_cast<std::uint64_t>(&HookGameRequirement), reinterpret_cast<std::uint64_t>(GameRequirement));
+	if (GameRequirement) (void)SwapAt(reinterpret_cast<std::uint64_t*>(static_cast<std::uintptr_t>(Context->exeBase) + 0x3E2AF20), reinterpret_cast<std::uint64_t>(&HookGameRequirement), reinterpret_cast<std::uint64_t>(GameRequirement));
 	if (IqbCallSite) (void)PointCall(IqbCallSite, reinterpret_cast<const void*>(IqbCannot));
 	GameRequirement = nullptr;
 	IqbCallSite     = nullptr; // the stub stays: a draw may still be in it
@@ -3783,7 +3780,7 @@ void WrapGridVtable() {
 	GridVtable = reinterpret_cast<void**>(static_cast<std::uintptr_t>(Context->exeBase) + 0x1CF3800);
 	// Entries nobody wraps tell the build; the wrapped ones are chained as they are.
 	const auto base = static_cast<std::uintptr_t>(Context->exeBase);
-	if (GridVtable[25] != reinterpret_cast<void*>(base + 0x2C49F0) || GridVtable[33] != reinterpret_cast<void*>(base + 0x2C3310)) {
+	if (GridVtable[25] != reinterpret_cast<void*>(base + 0x2C49F0) || !Loader141Contract::GridWitnessMatches(Context)) {
 		Problem(false, "grailon: the item grid is not the expected one; 1-wide items stay in their first column");
 		GridVtable = nullptr;
 		return;
@@ -7037,14 +7034,13 @@ bool MoveOnPageByCursor(const Items::ItemInfo& item, int x, int y) {
 //   ItemData (unit+0x10) +0x10: the item's fingerprint (its save identity).
 
 namespace Store {
-constexpr std::uint64_t  SaveWriter = 0x3E2B6A0, HeaderReader = 0x3E2B6AC, SaveLoader = 0x43D900, SourceInfo = 0x1D16810, CreateItem = 0x43CD50;
+constexpr std::uint64_t  SaveLoader = 0x43D900, SourceInfo = 0x1D16810, CreateItem = 0x43CD50;
 constexpr std::uint64_t  UnitById = 0x48FE80, SocketItem = 0x46EB00, FreeItem = 0x48FAA0;
-constexpr std::uintptr_t CoreSlot = 0x6FFC58, CoreCall = 0x423492, GameFlag = 0x106;
+constexpr std::uintptr_t GameFlag = 0x106;
 constexpr int            Version = 0x69;
 constexpr std::size_t    BufferSize = 0x4000;
-constexpr std::uint8_t   CoreCallBytes[] { 0xFF, 0x15, 0xC0, 0xC7, 0x2D, 0x00 };
 constexpr std::uint8_t   SaveLoaderBytes[] { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68, 0x18, 0x48, 0x89, 0x70, 0x20, 0x57 };
-constexpr std::uint8_t   CreateItemBytes[] { 0x40, 0x55, 0x53, 0x56, 0x41, 0x54, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xC9, 0x48, 0x81, 0xEC };
+constexpr std::uint8_t   CreateItemBytes[] { 0x40, 0x55, 0x53, 0x56, 0x41, 0x54, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xC9, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00 };
 constexpr std::uint8_t   UnitByIdBytes[] { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x41 };
 constexpr std::uint8_t   SocketItemBytes[] { 0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x70, 0x48, 0x8B, 0x05, 0xB6, 0xC7 };
 } // namespace Store
@@ -7090,7 +7086,7 @@ bool                                  PicturesScanned {}; // this character's it
 void ReadPictures(D2RL::PlayerHandle player, bool all);
 bool                                  OrphansChecked {};  // stored items no tile claims were given back for this character
 bool StaleChecked {}; // the page this character came in with was checked against the records; guarded by Lock
-bool                                  StoreReady {}; // the native calls are there
+std::atomic_bool                      StoreReady {}; // the native calls are there
 D2RL::PlayerHandle                    StoreOwner {}; // the character it was opened for
 
 SaveWriterFn   SaveItem {};
@@ -7130,24 +7126,25 @@ bool BytesAt(std::uintptr_t address, const std::uint8_t (&bytes)[N]) {
 bool LocateStore() {
 	const auto exe = static_cast<std::uintptr_t>(Context->exeBase);
 	CoreModule     = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"D2RCore.dll"));
-	std::uint64_t slotRva = 0;
-	const bool    core    = CoreModule && BytesAt(CoreModule + Store::CoreCall, Store::CoreCallBytes)
-	                && ReadOwn(reinterpret_cast<const void*>(CoreModule + Store::CoreSlot + 8), &slotRva, 8) && slotRva == Store::CreateItem;
-	const auto thunk = [&](std::uint64_t rva) { const auto* code = reinterpret_cast<const std::uint8_t*>(exe + rva); return code[0] == 0xFF && code[1] == 0x25; };
-	const bool game  = thunk(Store::SaveWriter) && thunk(Store::HeaderReader) && BytesAt(exe + Store::SaveLoader, Store::SaveLoaderBytes) && BytesAt(exe + Store::CreateItem, Store::CreateItemBytes)
-	                && BytesAt(exe + Store::UnitById, Store::UnitByIdBytes) && BytesAt(exe + Store::SocketItem, Store::SocketItemBytes);
+    const auto save=CoreModule ? GetProcAddress(reinterpret_cast<HMODULE>(CoreModule),"SerializeItem") : nullptr;
+    const auto header=CoreModule ? GetProcAddress(reinterpret_cast<HMODULE>(CoreModule),"ReadItemHeader") : nullptr;
+    const bool core=BytesAt(reinterpret_cast<std::uintptr_t>(save),Loader141Contract::SerializeItemBytes)
+        && BytesAt(reinterpret_cast<std::uintptr_t>(header),Loader141Contract::ReadItemHeaderBytes);
+    const bool game=BytesAt(exe+Store::SaveLoader,Store::SaveLoaderBytes) && BytesAt(exe+Store::CreateItem,Store::CreateItemBytes)
+        && BytesAt(exe+Store::UnitById,Store::UnitByIdBytes) && BytesAt(exe+Store::SocketItem,Store::SocketItemBytes);
 	if (!core || !game) {
 		Problem(true, "grailon: this game or D2RLoader build is not the one the storage was made for (D2RCore %s, game %s): the grail cannot store items",
 		    core ? "fits" : "differs", game ? "fits" : "differs");
 		return false;
 	}
-	SaveItem   = reinterpret_cast<SaveWriterFn>(exe + Store::SaveWriter);
-	ReadHeader = reinterpret_cast<HeaderReaderFn>(exe + Store::HeaderReader);
+	SaveItem   = reinterpret_cast<SaveWriterFn>(save);
+	ReadHeader = reinterpret_cast<HeaderReaderFn>(header);
 	LoadItem   = reinterpret_cast<SaveLoaderFn>(exe + Store::SaveLoader);
 	UnitById   = reinterpret_cast<UnitByIdFn>(exe + Store::UnitById);
 	SocketItem = reinterpret_cast<SocketItemFn>(exe + Store::SocketItem);
 	FreeItem   = reinterpret_cast<FreeItemFn>(exe + Store::FreeItem);
-	return true;
+	return Context->InstallInlineHook(Store::CreateItem, Store::CreateItemBytes, sizeof(Store::CreateItemBytes),
+	    reinterpret_cast<void*>(StoreCreateBridge::Create), reinterpret_cast<void**>(&StoreCreateBridge::Original));
 }
 
 // ---- the file ----
@@ -7251,7 +7248,7 @@ void SaveStore() {
 }
 
 // Lock held. Reads the storage file at `path` (none yet: an empty grail).
-std::uint32_t FingerprintInBytes(const std::vector<std::uint8_t>& bytes, std::uint32_t itemLevel, std::uint32_t quality);
+
 bool          LoadStore(const std::wstring& path) {
 	Records.clear(), Tombstones.clear(), FoundIds.clear(), CheckedIds.clear(), Materialized.clear(), Fingerprints.clear(), TakenOut.clear();
 	StorePath = path;
@@ -7448,39 +7445,6 @@ struct Snapshot {
 // gives the same value. 0 when none.
 // The item level as the save writer wrote it: 99 at most (an item dropped at
 // 110, the Hellfire Torch, is saved and loaded back at 99).
-bool SavedLevel(std::uint32_t saved, std::uint32_t itemLevel) { return saved == (itemLevel & 0x7F) || (itemLevel > 99 && saved == 99); }
-std::uint32_t FingerprintInBytes(const std::vector<std::uint8_t>& bytes, std::uint32_t itemLevel, std::uint32_t quality) {
-	const auto bit = [&](std::size_t i) { return (bytes[i >> 3] >> (i & 7)) & 1u; };
-	const auto get = [&](std::size_t at, int n) {
-		std::uint32_t v = 0;
-		for (int k = 0; k < n; ++k) v |= bit(at + k) << k;
-		return v;
-	};
-	const std::size_t total = bytes.size() * 8;
-	for (std::size_t at = 64 + 32; at + 11 <= total && at < 64 + 32 + 160; ++at) {
-		if (!SavedLevel(get(at, 7), itemLevel) || get(at + 7, 4) != (quality & 0xF)) continue;
-		return get(at - 32, 32);
-	}
-	return 0;
-}
-
-// The picture a ring or amulet was given (the game picks one of its base's
-// for each item): saved right after the item level and quality, a bit "has
-// one" then 3 bits. -1 when none.
-int PictureInBytes(const std::vector<std::uint8_t>& bytes, std::uint32_t itemLevel, std::uint32_t quality) {
-	const auto bit = [&](std::size_t i) { return (bytes[i >> 3] >> (i & 7)) & 1u; };
-	const auto get = [&](std::size_t at, int n) {
-		std::uint32_t v = 0;
-		for (int k = 0; k < n; ++k) v |= bit(at + k) << k;
-		return v;
-	};
-	const std::size_t total = bytes.size() * 8;
-	for (std::size_t at = 64 + 32; at + 15 <= total && at < 64 + 32 + 160; ++at) {
-		if (!SavedLevel(get(at, 7), itemLevel) || get(at + 7, 4) != (quality & 0xF)) continue;
-		return get(at + 11, 1) ? static_cast<int>(get(at + 12, 3)) : -1;
-	}
-	return -1;
-}
 
 Record* RecordAt(int u, bool eth);
 // Lock held. A stored ring's, amulet's, jewel's or charm's tile: the picture
@@ -7594,34 +7558,6 @@ int PictureOfItem(const Items::ItemInfo& item) {
 // Each candidate: the Runes row the 12 bits give, and the 16 bits with the 4
 // after them, which are the runeword's name string id (Grief 73 | 5 << 12;
 // the 2.4 and later runewords only have that, with 6 << 12).
-std::vector<std::pair<int, std::uint32_t>> RunewordsInBytes(const std::vector<std::uint8_t>& bytes, std::uint32_t itemLevel, std::uint32_t quality) {
-	std::vector<std::pair<int, std::uint32_t>> rows;
-	const auto bit = [&](std::size_t i) { return (bytes[i >> 3] >> (i & 7)) & 1u; };
-	const auto get = [&](std::size_t at, int n) {
-		std::uint32_t v = 0;
-		for (int k = 0; k < n; ++k) v |= bit(at + k) << k;
-		return v;
-	};
-	const std::size_t total = bytes.size() * 8;
-	if (total < 32 || !get(26, 1)) return rows;
-	for (std::size_t at = 64 + 32; at + 11 <= total && at < 64 + 32 + 160; ++at) {
-		if (!SavedLevel(get(at, 7), itemLevel) || get(at + 7, 4) != (quality & 0xF)) continue;
-		std::size_t pos = at + 11;
-		if (pos + 2 > total) break;
-		pos += get(pos, 1) ? 4 : 1;
-		// Class-specific items: 16 bits of class data (11 before), both tried.
-		const bool classed = get(pos, 1) != 0;
-		for (const int width : { 16, 11 }) {
-			std::size_t at2 = pos + (classed ? 1 + width : 1);
-			if (quality == 1 || quality == 3) at2 += 3;
-			if (at2 + 16 > total) continue;
-			const int id = static_cast<int>(get(at2, 12));
-			rows.push_back({ id == 2718 ? 48 : id >= 27 ? id - 27 : -1, get(at2, 16) });
-			if (!classed) break;
-		}
-	}
-	return rows;
-}
 
 // Lock held. A normal or superior item's Runes row (-1 for none, -2 while
 // not known yet), once per item. Its bytes can only be read from a game-thread
@@ -7766,7 +7702,8 @@ struct Decoding {
 	void*                            item {};
 	bool                             called {};
 	std::uint32_t                    playerId = 0xFFFFFFFF;
-} Decode;
+};
+thread_local Decoding Decode;
 
 // Socketed items follow the parent in the bytes, as in a .d2s: they go into it
 // before D2RCore places it, so the client gets the whole item at once.
@@ -7814,16 +7751,14 @@ void* DecodeInstead(void* game, void*, int) noexcept {
 // Game thread: the record's item, made again where `destination` says.
 Items::ItemCreateSpec RecordSpec(const Record& record, const Items::ItemDestination& destination);
 int RecordPicture(const Record& record);
+bool DestroyItem(D2RL::PlayerHandle player, D2RL::ItemHandle item);
 Items::Result Materialize(D2RL::PlayerHandle player, const Record& record, const Items::ItemDestination& destination, D2RL::ItemHandle* made) {
-	auto* slot = reinterpret_cast<void**>(CoreModule + Store::CoreSlot);
-	DWORD old  = 0;
-	if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return Items::Result::Unavailable;
+	if (!StoreReady || !StoreCreateBridge::Original) return Items::Result::Unavailable;
 	const auto base = static_cast<std::uintptr_t>(Context->exeBase);
 	void*      unit = reinterpret_cast<PlayerUnitFn>(base + Sound::PlayerUnit)(reinterpret_cast<LocalIndexFn>(base + Sound::LocalIndex)());
 	Decode          = { .bytes = &record.bytes, .playerId = unit ? *reinterpret_cast<std::uint32_t*>(static_cast<char*>(unit) + 8) : 0xFFFFFFFF };
 	Items::ItemCreateSpec spec = RecordSpec(record, destination);
-	void* const original = *slot;
-	*slot                = reinterpret_cast<void*>(&DecodeInstead);
+	StoreCreateBridge::Scope decodeScope(DecodeInstead);
 	auto result          = CreateItem(player, spec, made);
 	if (result == Items::Result::InvalidArgument && !Decode.called) {
 		// Only D2RLoader's checks see the spec (the decoded item replaces it):
@@ -7833,9 +7768,15 @@ Items::Result Materialize(D2RL::PlayerHandle player, const Record& record, const
 		spec.qualityRecordId = Items::RandomQualityRecord;
 		result               = CreateItem(player, spec, made);
 	}
-	*slot = original;
-	VirtualProtect(slot, sizeof(void*), old, &old);
-	Decode = {};
+    if(result==Items::Result::Success && !Decode.called) {
+        // If the SDK no longer reaches our scoped decoder, never return a plain
+        // generated substitute for a saved item or allow the record to be removed.
+        if(made && *made) { (void)DestroyItem(player,*made); *made={}; }
+        result=Items::Result::Unavailable;
+        StoreReady=false;
+        Problem(true,"grailon: saved-item creation did not reach the decoder; storage disabled, saved records retained");
+    }
+    Decode = {};
 	// Its picture is the record's: known at once (no save bytes to read).
 	if (Items::ItemInfo info { .structSize = Items::ItemInfoSize }; result == Items::Result::Success && made && *made && GetInfo(Context, *made, &info) == Items::Result::Success) {
 		std::lock_guard guard(Lock);
@@ -7889,9 +7830,7 @@ void* LearnGame(D2RL::PlayerHandle player, std::uint32_t code) {
 	Record probe;
 	probe.code    = code;
 	probe.quality = static_cast<std::uint32_t>(Items::Quality::Normal);
-	auto* slot    = reinterpret_cast<void**>(CoreModule + Store::CoreSlot);
-	DWORD old     = 0;
-	if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return nullptr;
+	if (!StoreReady || !StoreCreateBridge::Original) return nullptr;
 	Decode = { .bytes = &none };
 	Items::ItemCreateSpec spec {};
 	spec.structSize      = Items::ItemCreateSpecSize;
@@ -7902,12 +7841,9 @@ void* LearnGame(D2RL::PlayerHandle player, std::uint32_t code) {
 	spec.seedMode        = Items::SeedMode::Random;
 	spec.quantity = spec.durability = Items::DefaultValue;
 	spec.destination                = { .structSize = Items::ItemDestinationRequiredSize, .container = Items::ItemContainer::Inventory, .placement = Items::Placement::Automatic };
-	void* const original            = *slot;
-	*slot                           = reinterpret_cast<void*>(&DecodeInstead); // returns nothing: no item is made
+	StoreCreateBridge::Scope decodeScope(DecodeInstead); // empty bytes: learns game without creating an item
 	D2RL::ItemHandle made {};
 	const auto       result = ItemApi->createItem(Context, player, &spec, &made);
-	*slot                   = original;
-	VirtualProtect(slot, sizeof(void*), old, &old);
 	Decode = {};
 	if (result == Items::Result::Success && made) (void)DestroyItem(player, made); // should not happen
 	return ServerGame.load();
@@ -8207,7 +8143,7 @@ Record* RecordAt(int u, bool eth) {
 // Lock held. The entry whose tile shows a record, or -1: a variant base's
 // record is its variant's with Variants on (none while its variant is not
 // known), its base's with it off.
-int PictureInBytes(const std::vector<std::uint8_t>& bytes, std::uint32_t itemLevel, std::uint32_t quality);
+
 // A record's picture (read from its bytes once).
 int RecordPicture(const Record& record) {
 	if (record.picture == -2) record.picture = PictureInBytes(record.bytes, record.itemLevel, record.quality);
@@ -9313,7 +9249,7 @@ void __cdecl RunCursorJob(const D2RL::PluginContext* context, void* userData) no
 			const auto twin = RecordAt(job->unique, job->eth);
 			if (twin && twin->fingerprint != print) {
 				const Record keep = *twin;
-				job->back = { .structSize = sizeof(Items::ItemDestination), .container = item.container, .placement = Items::Placement::Exact, .x = item.x, .y = item.y,
+				job->back = { .structSize = sizeof(Items::ItemDestination), .container = item.container, .placement = Items::Placement::Exact, .x = static_cast<std::uint32_t>(item.x), .y = static_cast<std::uint32_t>(item.y),
 					          .sharedStashPage = item.sharedStashPage };
 				if (const auto base = Bases.find(CodeText(item.code)); base != Bases.end()) job->sound = base->second.dropSound;
 				if (RecordItem(item, job->unique, job->eth, false)) {
@@ -10182,10 +10118,10 @@ void __cdecl Dump(const D2RL::PluginContext* context, void*) noexcept {
 namespace Game {
 constexpr std::uint64_t  ShowTooltip = 0x2C3C30; // InventoryGridWidget: the tooltip of its hovered item (widget, item)
 constexpr std::uint8_t   ShowTooltipBytes[] { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0xAC, 0x24, 0xC0, 0xFD, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0x40, 0x03, 0x00, 0x00 };
-constexpr std::uint64_t  TooltipSlot = 0x3E2AF58; // D2RCore thunk pointer: an item's tooltip text (D2RCore BuildItemTooltipWithStatRanges)
-constexpr std::uint64_t  CompareSlot = 0x3E2AF60; // the same for the equipped item at a body location (BuildComparedItemTooltipWithStatRanges)
+constexpr std::uint64_t  TooltipSlot = 0x3E2B950; // D2RCore thunk pointer: an item's tooltip text (D2RCore BuildItemTooltipWithStatRanges)
+constexpr std::uint64_t  CompareSlot = 0x3E2B958; // the same for the equipped item at a body location (BuildComparedItemTooltipWithStatRanges)
 constexpr std::uint64_t  LineLoop    = 0x2DA760;  // stat line loop (D2RCore replaces it with a jump)
-constexpr std::uint64_t  ResolveSlot = 0x3E2AE18; // D2RCore thunk pointer: a string key's text (ResolveNamespacedStringKey)
+constexpr std::uint64_t  ResolveSlot = 0x3E2B798; // D2RCore thunk pointer: a string key's text (ResolveNamespacedStringKey)
 constexpr std::uint64_t  LineCat     = 0x2DACBE;  // stat line loop: strcat_s(text, size, line), r14d = stat, rbp = the loop's frame
 constexpr std::uint8_t   LineCatBytes[] { 0xE8, 0xDD, 0xC9, 0xF4, 0x00 };
 constexpr std::uint64_t  Strcat = 0x12276A0, GetUnit = 0x9A5D0, PlayerIndex = 0x8B2D0, Player = 0x9A480, Reserve = 0x76210;
@@ -10207,6 +10143,7 @@ struct GameString {
 using TooltipFn     = GameString* (*)(GameString*, void*, void*, void*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, void*) noexcept;
 using CompareFn     = GameString* (*)(GameString*, int) noexcept;
 using ShowTooltipFn = void (*)(void* widget, void* item) noexcept;
+using InventoryActionTextFn = GameString* (*)(void*, GameString*, void*) noexcept;
 using StrcatFn      = int (*)(char*, std::uint64_t, const char*) noexcept;
 using GetUnitFn     = void* (*)(std::uint32_t id, int type) noexcept;
 using IndexFn       = std::uint32_t (*)() noexcept;
@@ -10228,6 +10165,8 @@ int   RunewordFlagOn(std::uint32_t runtimeId) {
 TooltipFn      Tooltip {};
 CompareFn      Compared {};
 ShowTooltipFn  ShowTooltip {};
+InventoryActionTextFn InventoryActionText {};
+
 StrcatFn       Strcat {};
 StatFn         ReadStat {};
 
@@ -11076,7 +11015,7 @@ GameString* HookCompared(GameString* out, int bodyLocation) noexcept {
 
 // The comparison's "Currently Equipped" header says the copy is in the grail:
 // the game resolves the header's string key through D2RCore's
-// ResolveNamespacedStringKey (exe thunk pointer 0x3E2AE18).
+// ResolveNamespacedStringKey (exe thunk pointer 0x3E2B798).
 struct StringKey {
 	const char*   text;
 	std::uint64_t length;
@@ -11155,13 +11094,38 @@ bool SwapPointer(std::uint64_t rva, Fn hook, Fn* original) {
 	return swapped;
 }
 
+GameString* HookInventoryActionText(void* widget, GameString* out, void* item) noexcept {
+	// Stored picture previews are loose copies, not inventory items. Native
+	// equip/move/socket action checks can allocate the player's temporary grid
+	// at index 8, which is the loader's custom page. Keep those checks out of
+	// the preview; its item description and Grail-specific footer remain built
+	// through the original tooltip builder.
+	if (PeekCellOn) {
+		return EmptyText(out);
+	}
+	return InventoryActionText(widget, out, item);
+}
+
+void InstallPreviewActionGuard() {
+	constexpr std::uint64_t rva = 0x2C4E00;
+	constexpr std::uint8_t entry[] { 0x48, 0x89, 0x5C, 0x24, 0x20, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
+	constexpr std::uint8_t caller[] { 0x4C, 0x8B, 0xC3, 0x48, 0x8D, 0x55, 0xA0, 0x48, 0x8B, 0xCF, 0xE8, 0xBB, 0x0F, 0x00, 0x00 };
+	if (!Context->CheckExpectedBytes(0x2C3E36, caller, sizeof(caller))
+	    || !Context->CheckExpectedBytes(rva, entry, sizeof(entry))) {
+		Say(true, "grailon: stored-preview inventory-action layout not recognized; no action guard installed");
+		return;
+	}
+	if (!Context->InstallInlineHook(rva, entry, sizeof(entry), &HookInventoryActionText, &InventoryActionText) || !InventoryActionText)
+		Say(true, "grailon: could not guard inventory actions for stored previews");
+}
+
 void InstallComparison() {
 	Base           = static_cast<std::uintptr_t>(Context->exeBase);
 	Strcat         = reinterpret_cast<StrcatFn>(Base + Game::Strcat);
 	HMODULE core   = GetModuleHandleW(L"D2RCore.dll");
 	ReadStat       = core ? reinterpret_cast<StatFn>(reinterpret_cast<void*>(GetProcAddress(core, "ReadWideUnitStat"))) : nullptr;
 	const bool fit = std::memcmp(reinterpret_cast<const void*>(Base + Game::ShowTooltip), Game::ShowTooltipBytes, sizeof(Game::ShowTooltipBytes)) == 0;
-	if (!fit || !ReadStat) {
+	if (!fit || !ReadStat || !Loader141Contract::TooltipMatches(Context) || !Loader141Contract::ComparisonMatches(Context)) {
 		Problem(false, "grailon: this game build is not the one the comparison was made for; no comparison");
 		CompareOn = false;
 		return;
@@ -11175,7 +11139,8 @@ void InstallComparison() {
 	// The tooltip builder D2RCore puts behind the game's thunk pointer, for the copy's text.
 	Tooltip = *reinterpret_cast<TooltipFn*>(Base + Game::TooltipSlot);
 	Hooked  = true;
-	if (!SwapPointer(Game::ResolveSlot, &HookResolve, &Resolve)) Problem(false, "grailon: the comparison keeps its \"Currently Equipped\" header");
+	InstallPreviewActionGuard();
+	if (!Loader141Contract::ResolveMatches(Context) || !SwapPointer(Game::ResolveSlot, &HookResolve, &Resolve)) Problem(false, "grailon: the comparison keeps its \"Currently Equipped\" header");
 }
 
 // ---- the grail's loot filter ----
@@ -11702,12 +11667,12 @@ void UnhookComparison() {
 // ---- no placement squares over the grail (UI thread) ----
 // With an item on the cursor over a grid, the grid's draw (Base+0x2C3570)
 // shows where it would land: D2RCore's DrawInventoryGridItemPlacement through
-// the thunk slot Base+0x3E2A7C8 (called from Base+0x2C39B8), or the cell
+// the thunk slot Base+0x3E2AED0 (called from Base+0x2C39B8), or the cell
 // background call Base+0x2C3AD0 (from 0x2C3A6A and 0x2C3A7E). Both are
 // skipped for the grail grid, from those call sites only (the item loop draws
 // item backgrounds through 0x2C3AD0 too). Checked on 3.3.94995.
 namespace Placement {
-constexpr std::uint64_t Slot = 0x3E2A7C8, SlotReturn = 0x2C39BD, Background = 0x2C3AD0, BackgroundReturns[] { 0x2C3A6F, 0x2C3A83 };
+constexpr std::uint64_t Slot = 0x3E2AED0, SlotReturn = 0x2C39BD, Background = 0x2C3AD0, BackgroundReturns[] { 0x2C3A6F, 0x2C3A83 };
 constexpr std::uint8_t  BackgroundBytes[] { 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xEC, 0x60 };
 } // namespace Placement
 
@@ -11715,23 +11680,21 @@ using PlacementFn = std::uint64_t (*)(void* widget, void* rect, void* item, std:
 PlacementFn DrawPlacement {}, DrawCellBackground {};
 bool        PlacementSwapped {};
 
-__attribute__((noinline)) std::uint64_t HookDrawPlacement(void* widget, void* rect, void* item, std::uint64_t colour) noexcept {
-	const auto from = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)) - Base;
+__declspec(noinline) std::uint64_t HookDrawPlacement(void* widget, void* rect, void* item, std::uint64_t colour) noexcept {
+	const auto from = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - Base;
 	if (widget && from == Placement::SlotReturn && IsGrailGrid(widget)) return 0;
 	return DrawPlacement(widget, rect, item, colour);
 }
 
-__attribute__((noinline)) std::uint64_t HookCellBackground(void* widget, void* rect, void* item, std::uint64_t colour) noexcept {
-	const auto from = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)) - Base;
+__declspec(noinline) std::uint64_t HookCellBackground(void* widget, void* rect, void* item, std::uint64_t colour) noexcept {
+	const auto from = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - Base;
 	if (widget && (from == Placement::BackgroundReturns[0] || from == Placement::BackgroundReturns[1]) && IsGrailGrid(widget)) return 0;
 	return DrawCellBackground(widget, rect, item, colour);
 }
 
 void InstallPlacementHooks() {
 	Base = static_cast<std::uintptr_t>(Context->exeBase);
-	const auto* thunk = reinterpret_cast<const std::uint8_t*>(Base + 0x3E2B268);
-	// The thunk is jmp [rip-0xAA6], which is the slot.
-	if (thunk[0] == 0xFF && thunk[1] == 0x25 && SwapPointer(Placement::Slot, &HookDrawPlacement, &DrawPlacement)) PlacementSwapped = true;
+    if (Loader141Contract::PlacementMatches(Context) && SwapPointer(Placement::Slot, &HookDrawPlacement, &DrawPlacement)) PlacementSwapped = true;
 	else Problem(false, "grailon: the placement squares stay (D2RCore's placement draw is not where expected)");
 	if (!Context->InstallInlineHook(Placement::Background, Placement::BackgroundBytes, sizeof(Placement::BackgroundBytes), &HookCellBackground, &DrawCellBackground) || !DrawCellBackground)
 		Problem(false, "grailon: the placement cell colours stay (the grid draw is not the expected one)");
@@ -13111,7 +13074,7 @@ void UnhookWheel() {
 void WatchScrollTest();
 
 std::atomic<bool> Running {};
-std::thread       Ticker;
+ShutdownSafeWorker Ticker;
 std::string       PendingCommand;   // the last non-scroll command
 int               PendingScroll {}; // rows to scroll, summed until the UI thread runs them
 bool              CommandScheduled {};
@@ -14069,6 +14032,8 @@ void Register() {
 	}
 }
 
+#include "runeword_hint_service.hpp"
+
 } // namespace
 
 D2RL_PLUGIN_EXPORT auto D2RLoaderGetPluginInfo() noexcept -> const D2RL::PluginInfo* {
@@ -14106,6 +14071,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
 	InstallPlacementHooks();
 	StoreReady = LocateStore();
 	if (!StoreReady) Problem(true, "grail-on: the game's item save calls were not found, so the grail cannot store items (game update?)");
+	PublishRunewordHints();
 	if (const auto* input = Query<D2RL::InputService>("input"); input && D2RL::HasInputServiceField(input, D2RL::InputServiceRequiredSize)) {
 		const D2RL::Input::ActionRegistration action {
 			.structSize       = D2RL::Input::ActionRegistrationSize,
@@ -14124,7 +14090,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
 	if (auto* api = context->GetApi(); !api->registerConsoleCommand || !api->registerConsoleCommand(context, &command)) Say(true, "grail-on: could not register the grailon command");
 	(void)SettingsMenu.StartInterface(context, OpenFromSettingsMenu, nullptr);
 	Running = true;
-	Ticker  = std::thread([] {
+	if (!Ticker.Start([](void*) -> unsigned {
         for (unsigned tick = 0; Running; ++tick) {
             std::this_thread::sleep_for(std::chrono::milliseconds(125));
             if (!Running) break;
@@ -14132,7 +14098,12 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
             if (ViewIsOpen) (void)Threads->runOnUiThread(Context, AnimateOnUi, nullptr);
             if (tick % 2 == 1 && ObjTyping) TypedNow(); // a click off the box lets the keys go sooner
         }
-    });
+        return 0;
+    })) {
+        Running = false;
+        Say(true, "grail-on: could not start its UI worker");
+        return false;
+    }
 	return true;
 }
 
@@ -14140,7 +14111,7 @@ D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin() noexcept {
 	SettingsMenu.Stop();
 	ObjStopThread();
 	Running = false;
-	if (Ticker.joinable()) Ticker.join();
+	if (!Ticker.JoinAndClose()) Say(true, "grail-on: could not finish its UI worker cleanup");
 	UnhookWheel();
 	UnhookComparison();
 	UnhookLoot();

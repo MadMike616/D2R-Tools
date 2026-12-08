@@ -51,10 +51,9 @@ stub; use the tested PowerShell/MSVC build for this fork.
 
 The preview and shutdown fixes have prior user-run evidence. Restoration,
 format-5/6 parsing and service behavior have automated regression coverage.
-The latest fork build still needs a fresh game round-trip check: launch through
-D2RLoader, open Grail, hover/scroll stored previews, deposit and withdraw an item,
-leave/rejoin, confirm the returned item, and exit normally. With Runeword Tooltip,
-check green/red names on an empty socketed base and changes after withdrawal.
+The user confirmed the merged fork's stored-preview hover/scroll, item deposit
+and withdrawal, leave/rejoin with item verification, ordinary exit, and green/red
+Runeword Tooltip collection colors. Different setups still need their own checks.
 Do not treat automated checks as verification of every mod or hook combination.
 
 ## Upstream features and usage

@@ -6,10 +6,10 @@
 |---|---|
 | Plugin name | Grail On! (MadMike fork; original creator Wild Healer) |
 | Plugin ID | grail-on |
-| Release version | 1.0.0 fork candidate |
+| Release version | 1.0.0 |
 | Inventory updated | 2026-12-08 |
 | Source revision | Fork 1.0.0 working tree based on upstream 1.2.3 |
-| D2R build(s) audited | D2R 3.4.95032 / Loader-Core 1.4.1 read-only code; fresh game retest pending |
+| D2R build(s) audited | D2R 3.4.95032 / Loader-Core 1.4.1 read-only code; user-run round-trip/exit checks passed |
 | D2RLoader SDK / Plugin ABI | SDK 0.5.0 at 8d6bf3633554800f0f870d9ae84fc1935ce223a3 / ABI 5 |
 | Audit status | Partial |
 
@@ -60,8 +60,9 @@ loader communication only; it installs no native hook.
 The complete original native guards and cross-plugin interactions have not
 been revalidated for this fork; audit status remains Partial. H-19 was temporary
 investigation instrumentation and is absent. H-20 retains its stable identifier.
-Earlier preview and shutdown fixes have user-run evidence. Fresh storage,
-preview, leave/rejoin and exit checks remain required for the merged fork build.
+The user confirmed stored-preview hover/scroll, deposit/withdrawal, leave/rejoin
+with item verification, ordinary exit, and live tooltip collection colors for
+the merged fork. This does not complete the cross-plugin native audit.
 
 The creation bridge forwards ordinary and recursive native calls, permits only
 one override in each thread-local restore/probe scope, and refuses withdrawal

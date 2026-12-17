@@ -15,6 +15,7 @@ bool __cdecl CollectHint(const HintApi::Entry* e,void*) noexcept {
 }
 HintApi::Result Query(unsigned sockets=2){results.clear();return EnumerateRunewordHints(Items::MakeItemCode("crs"),sockets,CollectHint,nullptr);}
 }
+#include "page_ownership_cases.h"
 int main(int argc, char** argv){
     D2RL::PluginApi api{.apiSize=D2RL::PluginApiSize};
     D2RL::PluginContext context{.contextSize=sizeof(context),.abiVersion=D2RL_PLUGIN_ABI_VERSION,.api=&api};Context=&context;
@@ -69,5 +70,6 @@ int main(int argc, char** argv){
         std::cout<<"Largest fixture list: "<<largestBase<<", "<<largestSockets<<" sockets, "<<largest<<" runewords\n";
         Check(largest>0,"Supplied compiled catalog produces at least one match");
     }
-    std::cout<<checks<<" Grail read-only service checks passed\n";
+    PageOwnershipTests::Run();
+    std::cout<<checks<<" Grail service/ownership checks passed\n";
 }

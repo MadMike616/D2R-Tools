@@ -1,0 +1,2 @@
+# Preserve the exact redistributed SDK bytes used by PIN.json on all checkouts.
+third_party/PluginSDK/** -text

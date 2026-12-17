@@ -73,6 +73,8 @@
 
 #include <D2RLPlugin/api.h>
 #include "page_host_api.h"
+#include "page_ownership.hpp"
+#include "version_info.h"
 #include "i_hate_tomls_client.h"
 #include <windows.h>
 #include "shutdown_safe_worker.h"
@@ -116,7 +118,7 @@
 namespace {
 
 constexpr const char* PluginId      = "grail-on";
-constexpr const char* PluginVersion = "1.0.0";
+constexpr const char* PluginVersion = GRAIL_VERSION;
 
 const D2RL::PluginInfo Info {
 	.infoSize    = D2RL::PluginInfoSize,
@@ -124,7 +126,7 @@ const D2RL::PluginInfo Info {
 	.id          = PluginId,
 	.name        = "Grail On!",
 	.version     = PluginVersion,
-	.author      = "Wild Healer",
+	.author      = "MadMike",
 	.description = "Holy grail storage and tracker: every unique, set item and runeword in its own tile on a custom page.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks, // the tooltip hooks
 };
@@ -216,6 +218,23 @@ const D2RL::LocalizationService*    TextApi {};
 const D2RL::ItemInteractionService* ClickApi {}; // optional: Ctrl+click on an item, before the game moves it
 
 D2RL::Inventory::PageRegistrationHandle Page = D2RL::Inventory::InvalidHandle;
+std::atomic<D2RL::PlayerHandle> LocalPlayer {};
+std::mutex PageOwnershipLock;
+GrailPage::Scope OwnedPage;
+std::uint64_t PageProbeRetryAt {};
+D2RL::PlayerHandle PageProbePlayer {};
+D2RL::ItemHandle PageProbeItem {};
+GrailPage::Scope PageScope() {
+    std::lock_guard guard(PageOwnershipLock);
+    return OwnedPage;
+}
+void ResetPageOwnership() {
+    std::lock_guard guard(PageOwnershipLock);
+    OwnedPage = {};
+    PageProbeRetryAt = 0;
+    // The old game owns any unfinished generated probe; never reuse its handle.
+    PageProbePlayer = {}, PageProbeItem = {};
+}
 
 // ---- Player Page Host ----
 // With Player Page Host installed (it loads first and owns the single custom
@@ -237,13 +256,10 @@ constexpr int PageRows = 0; // the page rows that show tiles: none, every tile i
 
 // A page item in the grail's own cells; one outside the host area is no page item of ours.
 void Localize(Items::ItemInfo& item) {
-	if (!Host::On() || item.container != Items::ItemContainer::CustomPage) return;
-	const int x = item.x - Host::Info.x, y = item.y - Host::Info.y;
-	if (x < 0 || y < 0 || x >= static_cast<int>(Host::Info.width) || y >= static_cast<int>(Host::Info.height)) {
-		item.container = Items::ItemContainer::Unknown;
-		return;
-	}
-	item.x = x, item.y = y;
+    const GrailPage::Area area = Host::On()
+        ? GrailPage::Area{Host::Info.x, Host::Info.y, Host::Info.width, Host::Info.height}
+        : GrailPage::Area{0, 0, StageCols, StageRows};
+    GrailPage::Localize(item, PageScope(), LocalPlayer.load(), area);
 }
 
 // A destination on the plugin's own page gets its handle; the host takes the
@@ -267,6 +283,13 @@ Items::Result CreateItem(D2RL::PlayerHandle player, Items::ItemCreateSpec& spec,
 	return Items::Result::Success;
 }
 Items::Result Transact(Items::ExistingItemTransaction transaction, Items::ExistingItemTransactionResult& result) {
+	for (unsigned n=0; n<transaction.operationCount; ++n) {
+		Items::ItemInfo info{.structSize=Items::ItemInfoSize};
+		if (ItemApi->getItemInfo(Context,transaction.operations[n].item,&info)!=Items::Result::Success) return Items::Result::InvalidArgument;
+		const bool page = info.container==Items::ItemContainer::CustomPage;
+		Localize(info);
+		if (page && info.container!=Items::ItemContainer::CustomPage) return Items::Result::InvalidArgument;
+	}
 	if (!Host::On()) return ItemApi->executeExistingItemTransaction(Context, &transaction, &result);
 	std::vector<Items::ExistingItemOperation> operations(transaction.operations, transaction.operations + transaction.operationCount);
 	for (auto& operation : operations) {
@@ -6454,7 +6477,7 @@ unsigned                        OpenSequence {}; // the latest prepared view; ol
 unsigned long long              UseClock {}, PrepareStart {};
 bool                            PreparedNew {};
 std::atomic<bool>               RebuildWanted {}, ArrangeRunning {}, ViewIsOpen {}, PluginMoving {};
-std::atomic<D2RL::PlayerHandle> LocalPlayer {};
+
 std::atomic<std::uint32_t>      ArrangeAgain {}; // asked for while one was running: 1, or the runtime id to wait for
 D2RL::Resources::RegistrationHandle StringsHandle = D2RL::Resources::InvalidHandle;
 
@@ -6855,10 +6878,83 @@ D2RL::Inventory::IterationAction __cdecl CollectRaw(const D2RL::PluginContext*, 
 	return D2RL::Inventory::IterationAction::Continue;
 }
 
+// Game thread only. SDK 0.5.0 does not expose a page handle's native index.
+// Measure it with one disposable normal key placed through the owned handle
+// (or the host's acknowledged area), then delete that exact generated item.
+// Never infer ownership from another item, its coordinates or its fingerprint.
+bool EnsurePageOwnership(D2RL::PlayerHandle player) {
+    if (!player || player != LocalPlayer.load()) return false;
+    if (GrailPage::Verified(PageScope(), player)) return true;
+    if (!ItemApi || !D2RL::HasItemServiceField(ItemApi,D2RL::ItemServiceRequiredSize) || !ItemApi->createItem || !ItemApi->getItemInfo || !ItemApi->destroyItem ||
+        !Inventory || !D2RL::HasInventoryServiceField(Inventory,D2RL::InventoryServiceRequiredSize) || !Inventory->forEachInventoryItem || !ListsReady || Remote()) return false;
+    if (!Host::On() && Page == D2RL::Inventory::InvalidHandle) return false;
+    const auto now = GetTickCount64();
+    if (now < PageProbeRetryAt) return false;
+    PageProbeRetryAt = now + 1000;
+    const bool moving = PluginMoving.exchange(true);
+    struct Restore { bool value; ~Restore() { PluginMoving = value; } } restore{moving};
+    if (PageProbeItem) {
+        if (PageProbePlayer != player) return false;
+        if (ItemApi->destroyItem(Context, player, PageProbeItem, Items::SocketedItemPolicy::RejectIfNotEmpty) != Items::Result::Success) return false;
+        PageProbeItem = {}, PageProbePlayer = {};
+    }
+    Items::ItemCreateSpec spec{};
+    spec.structSize = Items::ItemCreateSpecSize;
+    spec.code = Items::MakeItemCode("key");
+    spec.quality = Items::Quality::Normal;
+    spec.qualityRecordId = Items::RandomQualityRecord;
+    spec.itemLevel = 1;
+    spec.quantity = 1;
+    spec.durability = Items::DefaultValue;
+    spec.stateFlags = Items::ItemStateIdentified;
+    spec.destination = {.structSize=Items::ItemDestinationSize,
+        .container=Items::ItemContainer::CustomPage, .placement=Items::Placement::Automatic, .customPageHandle=Page};
+    Items::ItemInfo measured{.structSize=Items::ItemInfoSize};
+    if (!Host::On()) {
+        if (ItemApi->createItem(Context, player, &spec, &PageProbeItem) != Items::Result::Success || !PageProbeItem) return false;
+        PageProbePlayer = player;
+        (void)ItemApi->getItemInfo(Context, PageProbeItem, &measured);
+    } else {
+        if (Host::Info.x < 0 || Host::Info.y < 0 || Host::Info.width != StageCols || Host::Info.height != StageRows) return false;
+        spec.destination.placement = Items::Placement::Exact;
+        std::uint32_t id{}, result{};
+        for (unsigned y=0; y<StageRows && !id; ++y) for (unsigned x=0; x<StageCols && !id; ++x) {
+            spec.destination.x=x, spec.destination.y=y;
+            if (Host::Service->createItem(Host::Area, &spec, &id, &result) != PageHost::Result::Success || result != static_cast<unsigned>(Items::Result::Success)) id=0;
+        }
+        if (!id) return false;
+        std::vector<Items::ItemInfo> raw;
+        const D2RL::Inventory::ItemFilter filter{.structSize=D2RL::Inventory::ItemFilterSize,
+            .containerMask=Items::ContainerBit(Items::ItemContainer::CustomPage)};
+        (void)Inventory->forEachInventoryItem(Context, player, &filter, CollectRaw, &raw);
+        for (const auto& item : raw) if (item.runtimeId==id) measured=item, PageProbeItem=item.handle;
+        if (!PageProbeItem) {
+            // The provider owns the acknowledged new runtime ID even if its
+            // snapshot is not available yet. No user item is used as a fallback.
+            (void)Host::Service->destroyItem(Host::Area,id,Items::SocketedItemPolicy::RejectIfNotEmpty,&result);
+            return false;
+        }
+        PageProbePlayer = player;
+    }
+    const int originX=Host::On()?Host::Info.x:0, originY=Host::On()?Host::Info.y:0;
+    const bool valid=measured.handle==PageProbeItem && measured.code==spec.code && measured.quality==spec.quality &&
+        measured.container==Items::ItemContainer::CustomPage && measured.inventoryPage>=6 && measured.inventoryPage<=252 &&
+        measured.x>=originX && measured.y>=originY && static_cast<std::int64_t>(measured.x)-originX<StageCols && static_cast<std::int64_t>(measured.y)-originY<StageRows;
+    if (ItemApi->destroyItem(Context,player,PageProbeItem,Items::SocketedItemPolicy::RejectIfNotEmpty)!=Items::Result::Success) return false;
+    PageProbeItem = {}, PageProbePlayer = {};
+    if (!valid || player!=LocalPlayer.load()) return false;
+    { std::lock_guard guard(PageOwnershipLock); OwnedPage={player,measured.inventoryPage}; }
+    return true;
+}
+
 // An item's info, page cells in the grail's own.
 Items::Result GetInfo(const D2RL::PluginContext* context, D2RL::ItemHandle handle, Items::ItemInfo* info) {
 	const auto result = ItemApi->getItemInfo(context, handle, info);
-	if (result == Items::Result::Success && info) Localize(*info);
+	if (result == Items::Result::Success && info) {
+		const bool page=info->container==Items::ItemContainer::CustomPage;
+		Localize(*info);
+		if (page && info->container!=Items::ItemContainer::CustomPage) return Items::Result::NotFound;
+	}
 	return result;
 }
 
@@ -8058,7 +8154,7 @@ void __cdecl ClearPage(const D2RL::PluginContext* context, void*) noexcept {
 		std::lock_guard guard(Lock);
 		ready = player && StoreReady && !StorePath.empty() && StoreOwner == player;
 	}
-	if (!ready || ViewIsOpen || PreparedView >= 0) {
+	if (!ready || ViewIsOpen || PreparedView >= 0 || !EnsurePageOwnership(player)) {
 		PageClearing = false;
 		return;
 	}
@@ -8115,6 +8211,8 @@ Items::ItemDestination CellDestination(int x, int y) {
 }
 
 bool DestroyItem(D2RL::PlayerHandle player, D2RL::ItemHandle item) {
+	Items::ItemInfo owned{.structSize=Items::ItemInfoSize};
+	if (GetInfo(Context,item,&owned)!=Items::Result::Success) return false;
 	PluginMoving = true;
 	// An item in the host's area: the host destroys it (by runtime id).
 	Items::ItemInfo info { .structSize = Items::ItemInfoSize };
@@ -8391,6 +8489,7 @@ void __cdecl ScanPictures(const D2RL::PluginContext*, void*) noexcept {
 
 void __cdecl Arrange(const D2RL::PluginContext* context, void* userData) noexcept {
 	auto* job = static_cast<ArrangeJob*>(userData);
+    if (!EnsurePageOwnership(job->player)) { ArrangeRunning=false; delete job; return; }
 	Trace(job->open ? "arrange for view" : "arrange", job->tries);
 	// First of all (before anything leaves the grail): what a crashed game took
 	// out comes back, so its copy on the page is the record's again.
@@ -8454,33 +8553,8 @@ void __cdecl Arrange(const D2RL::PluginContext* context, void* userData) noexcep
 		std::erase_if(items, [](const Items::ItemInfo& item) { return Busy.count(item.runtimeId) != 0; });
 		storage = StoreReady && !StorePath.empty() && StoreOwner == job->player;
 	}
-	// Copies of grail items left on the host's page outside the grail's area
-	// (1.0.4 had a 16x12 area there): the grail file keeps them, the copies go,
-	// once per character.
-	static D2RL::PlayerHandle leftoversChecked {};
-	if (storage && Host::On() && leftoversChecked != job->player && Host::Info.x >= 0) {
-		leftoversChecked = job->player;
-		std::vector<Items::ItemInfo> raw;
-		const D2RL::Inventory::ItemFilter onPage { .structSize = D2RL::Inventory::ItemFilterSize, .containerMask = Items::ContainerBit(Items::ItemContainer::CustomPage) };
-		(void)Inventory->forEachInventoryItem(context, job->player, &onPage, CollectRaw, &raw);
-		int found = 0, gone = 0;
-		for (const auto& item : raw) {
-			const int x = item.x - Host::Info.x, y = item.y - Host::Info.y;
-			if (x >= 0 && y >= 0 && x < static_cast<int>(Host::Info.width) && y < static_cast<int>(Host::Info.height)) continue;
-			bool copy = false;
-			{
-				std::lock_guard guard(Lock);
-				const auto record = Records.find(FingerprintOf(item));
-				copy              = record != Records.end() && SameItem(record->second, item);
-			}
-			if (!copy) continue;
-			++found;
-			PluginMoving = true;
-			if (ItemApi->destroyItem(context, job->player, item.handle, Items::SocketedItemPolicy::DestroyContents) == Items::Result::Success) ++gone;
-			PluginMoving = false;
-		}
-		if (found) Say(false, "grailon: %d grail copies left on the host page outside the grail's area, %d removed (the grail file keeps them)", found, gone);
-	}
+	// Foreign pages and other host areas are never cleanup candidates, even
+    // when an item shares a stored record's fingerprint.
 
 	// An item about to land on the page (Ctrl+click) is not there yet: try again
 	// on a later frame.
@@ -9102,6 +9176,7 @@ void __cdecl ShowSwappedTile(const D2RL::PluginContext*, void* userData) noexcep
 void __cdecl RunCursorJob(const D2RL::PluginContext* context, void* userData) noexcept {
 	auto*            job    = static_cast<CursorJob*>(userData);
 	const auto       player = LocalPlayer.load();
+    if (!EnsurePageOwnership(player)) { delete job; return; }
 	D2RL::ItemHandle cursor {};
 	const bool       holding = player && Inventory->getCursorItem(context, player, &cursor) == D2RL::Inventory::Result::Success && cursor;
 	Items::ItemInfo  item { .structSize = Items::ItemInfoSize };
@@ -9451,7 +9526,8 @@ void __cdecl RemoteDone(void* userData, const PageHost::RequestAnswer* answer) n
 template <typename Start>
 void Ask(const char* what, Start start, std::function<void(const PageHost::RequestAnswer&)> done) {
 	auto*      task   = new RemoteTask { std::move(done) };
-	const auto result = start(RemoteDone, static_cast<void*>(task));
+	const auto result = GrailPage::Verified(PageScope(),LocalPlayer.load())
+        ? start(RemoteDone, static_cast<void*>(task)) : PageHost::Result::Unsupported;
 	if (result != PageHost::Result::Success) {
 		Say(true, "grailon: joined game: %s was refused (result %u)", what, static_cast<unsigned>(result));
 		PageHost::RequestAnswer refused { .structSize = sizeof(PageHost::RequestAnswer), .result = result };
@@ -13358,6 +13434,7 @@ void __cdecl UiTick(const D2RL::PluginContext* context, void*) noexcept {
 			SaveStore();
 		}
 		seen = player;
+        ResetPageOwnership();
 		Ghosts.clear(), GhostWanted.clear(); // that game's: freed with it
 		{
 			std::lock_guard kids(GhostKidsLock);

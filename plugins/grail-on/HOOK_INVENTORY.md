@@ -6,9 +6,9 @@
 |---|---|
 | Plugin name | Grail On! (MadMike fork; original creator Wild Healer) |
 | Plugin ID | grail-on |
-| Release version | 1.0.0 |
-| Inventory updated | 2026-12-08 |
-| Source revision | Fork 1.0.0 working tree based on upstream 1.2.3 |
+| Release version | 1.0.1 |
+| Inventory updated | 2026-12-17 |
+| Source revision | Fork 1.0.1 working tree based on upstream 1.2.3 |
 | D2R build(s) audited | D2R 3.4.95032 / Loader-Core 1.4.1 read-only code; user-run round-trip/exit checks passed |
 | D2RLoader SDK / Plugin ABI | SDK 0.5.0 at 8d6bf3633554800f0f870d9ae84fc1935ce223a3 / ABI 5 |
 | Audit status | Partial |
@@ -78,3 +78,5 @@ the entry after H-07 is installed; this is a byte-admission dependency.
 Automated bridge, saved-bit and service tests accompany this source. Bundled
 parser fixtures are synthetic. Private 150-record and compiled catalog checks
 were performed separately; no user saves or table dumps are included.
+
+Version 1.0.1 compares native installation/guard code with 1.0.0: the nineteen sites and native byte guards are unchanged. The new page-scope filter and owned-handle disposable key probe use SDK services only. Other custom pages are excluded from collection, direct lookup, moves and destruction; no cleanup outside the hosted Grail area remains. The user verified Market escrow save/reload and sold-item collection, recovery through Grail withdrawal, and payment/item persistence after another reload. Native audit stays Partial; these checks do not establish compatibility with every page plugin or host setup.

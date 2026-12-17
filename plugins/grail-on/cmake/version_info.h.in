@@ -1,0 +1,3 @@
+#pragma once
+#define GRAIL_VERSION "@GRAIL_VERSION@"
+#define GRAIL_FILE_VERSION @GRAIL_FILE_VERSION@

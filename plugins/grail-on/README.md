@@ -1,7 +1,7 @@
 # Grail On! — MadMike fork
 
-Original creator and plugin author: **Wild Healer**. Fork maintainer: **MadMike**.
-Fork version **1.0.0**, based on upstream Grail On 1.2.3 with the retained local
+Original creator: **Wild Healer**. Maintained fork author: **MadMike**.
+Fork version **1.0.1**, based on upstream Grail On 1.2.3 with the retained local
 preview/shutdown fixes, Loader 1.4.1 repairs and optional runeword status service.
 The original creator has granted permission for this fork, as reported by its
 maintainer. Original upstream rights and artwork credits remain in effect;
@@ -10,6 +10,9 @@ MIT applies only to MadMike's original additions and modifications.
 ## Fork changes and requirements
 
 - Targets **D2RLoader 1.4.1**, **SDK 0.5.0 / Plugin ABI 5** on Windows x64.
+- Required when using [The Curator's Market](https://github.com/MadMike616/the-curator)
+  alongside Grail On: fork **1.0.1 or newer** restricts Grail cleanup and transfers
+  to its own page, preserving Market stock and escrow.
 - Fixes stored preview action checks that could allocate a temporary inventory
   grid conflicting with the custom page, and avoids a joinable-thread destructor
   during process exit.
@@ -32,20 +35,7 @@ feature disabled. No additional explicit game-version gate is introduced.
 
 ## Build this fork
 
-Use MSVC x64 and C++20 with PluginSDK 0.5.0, pinned revision
-`8d6bf3633554800f0f870d9ae84fc1935ce223a3` from
-[D2RLoader/PluginSDK](https://github.com/D2RLoader/PluginSDK).
-Run `tools/build.ps1` with `-BuildDirectory`, `-SdkDirectory` and `-VsDevCmd`.
-Build output must be outside this source folder. The script builds Release,
-checks version/author metadata and runs the restoration, synthetic saved-bit
-and read-only service tests. Optional `-CompiledTablesDirectory` accepts the
-plugin's four table dumps for additional catalog-matcher checks. No table
-extraction is performed by the script.
-
-The included saved-bit fixtures are synthetic streams, not character saves or
-real stored items. Private saved-record fixtures and game table dumps are not
-shipped. The previous MinGW build entry point is retained only as an explanatory
-stub; use the tested PowerShell/MSVC build for this fork.
+See [BUILD.md](BUILD.md) for the maintained CMake/Ninja Release build, tests, pinned SDK and source/runtime packages.
 
 ## Verification
 
@@ -55,6 +45,12 @@ The user confirmed the merged fork's stored-preview hover/scroll, item deposit
 and withdrawal, leave/rejoin with item verification, ordinary exit, and green/red
 Runeword Tooltip collection colors. Different setups still need their own checks.
 Do not treat automated checks as verification of every mod or hook combination.
+
+For the 1.0.1 ownership repair, the user also verified Market escrow through
+Save and Exit/reload, collection of a sold listing, recovery of originals
+through Grail withdrawal, and persistence of the resulting payments/items.
+Automated tests cover foreign pages, hosted coordinates and failed ownership
+probes. These checks do not complete the cross-plugin native-hook audit.
 
 ## Upstream features and usage
 
@@ -89,6 +85,11 @@ In a TCP/IP game you joined, only the hosting game can change items: Grail On! a
 ## Install
 
 Use this fork's [Grail On releases](https://github.com/MadMike616/D2R-Tools/releases). Copy `d2rl-grail-on.dll` to the active mod's `d2rloader/plugins/` folder, or `<game>/d2rloader/plugins/` for a global installation. Install one active copy, replacing the older Grail On DLL. Remove the DLL to uninstall. Keep backups of your Grail files when testing an update. Loader-owned `config/grail-on.toml` contains I Hate TOMLs metadata; Grail's own settings and storage retain the locations listed below. Default TOMLs are embedded and need not be copied from source.
+
+For Market compatibility, check that the Grail On download explicitly identifies
+version **1.0.1 or newer**. The older 1.0.0 binary does not contain the page
+ownership repair. The current source includes the fix and can be built with
+[BUILD.md](BUILD.md) if a matching prebuilt release is not available.
 
 ## Files
 
@@ -152,3 +153,9 @@ and [LICENSE](LICENSE) for the scope of MadMike's MIT-licensed additions; the
 original upstream source is not relicensed by that file.
 
 If you redistribute this plugin or a modified version, credit to **MadMike** in your README or release description is appreciated. This credit is optional under the MIT License and is not an additional license condition. MIT's copyright and license notice requirements still apply.
+
+## Page ownership repair in 1.0.1
+
+Grail cleanup and item lookups require the verified native page index as well as the Grail staging area. Other custom pages, including Market stock and escrow, are excluded even when coordinates or fingerprints match. The old sweep outside the hosted Grail area is removed. Verification uses one disposable normal key created through the owned page handle and immediately destroyed; no user item supplies the ownership proof. The result is cached per character/session. If verification or cleanup of that generated key fails, page operations stop and retry; existing Grail records and character items are retained. A completely full staging page may prevent verification until a cell is free.
+
+In joined TCP/IP games, safe page ownership cannot currently be established through this SDK/host contract; page transfers and cleanup are unavailable while unverified. Browsing stored records remains available. No save encoding, Grail file format, settings or automatic migration changes are made. Existing items accidentally stored by an older cleanup can be withdrawn through the Grail UI after validation. The maintained fork build identifies MadMike as author; original Grail On creation, source and artwork remain credited to Wild Healer and their original contributors.

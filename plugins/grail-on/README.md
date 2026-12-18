@@ -159,3 +159,7 @@ If you redistribute this plugin or a modified version, credit to **MadMike** in 
 Grail cleanup and item lookups require the verified native page index as well as the Grail staging area. Other custom pages, including Market stock and escrow, are excluded even when coordinates or fingerprints match. The old sweep outside the hosted Grail area is removed. Verification uses one disposable normal key created through the owned page handle and immediately destroyed; no user item supplies the ownership proof. The result is cached per character/session. If verification or cleanup of that generated key fails, page operations stop and retry; existing Grail records and character items are retained. A completely full staging page may prevent verification until a cell is free.
 
 In joined TCP/IP games, safe page ownership cannot currently be established through this SDK/host contract; page transfers and cleanup are unavailable while unverified. Browsing stored records remains available. No save encoding, Grail file format, settings or automatic migration changes are made. Existing items accidentally stored by an older cleanup can be withdrawn through the Grail UI after validation. The maintained fork build identifies MadMike as author; original Grail On creation, source and artwork remain credited to Wild Healer and their original contributors.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.

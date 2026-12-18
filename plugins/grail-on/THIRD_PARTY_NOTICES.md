@@ -5,3 +5,7 @@ Grail On is based on wild-healer/D2R-Tools, upstream revision 7d4027cb8f0358a2e0
 The embedded icons retain the game-icons.net CC BY 3.0 attribution preserved in src/plugin.rc and src/art/ICONS-CREDITS.txt.
 
 D2RLoader PluginSDK 0.5.0 / ABI 5 is MIT licensed; SDK revision 8d6bf3633554800f0f870d9ae84fc1935ce223a3.
+
+## Upstream showcase credits
+
+The original upstream showcase credits Item Quality Background by YupGoolg for colored item backgrounds, Always Show Sockets by PyreFly for sockets, Perfect Frame for the tooltip frame, and Compare Indicators for better/worse markers. Several mods change the game UI in those screenshots.
